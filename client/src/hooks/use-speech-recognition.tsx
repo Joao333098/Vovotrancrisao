@@ -32,6 +32,9 @@ export function useSpeechRecognition() {
   const recognitionRef = useRef<any>(null);
   const timeIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const audioLevelIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const languageDetectionCountRef = useRef<Record<string, number>>({});
+  const lastDetectionTimeRef = useRef<number>(0);
+  const lastProcessedTextRef = useRef<string>("");
   const { toast } = useToast();
 
   const updateWordCount = useCallback((text: string) => {
@@ -56,22 +59,36 @@ export function useSpeechRecognition() {
         setLanguageCount(prev => prev + 1);
       }
 
-      // Auto-switch language if detection is confident and different
-      if (data.confidence > 0.8 && langCode !== currentLanguage && isRecording) {
-        console.log(`🎯 Idioma detectado com alta confiança (${data.confidence}): ${data.language}`);
-        
-        // Confirmar mudança apenas se há diferença significativa
-        if ((langCode === 'en-US' && currentLanguage === 'pt-BR') ||
-            (langCode === 'pt-BR' && currentLanguage === 'en-US') ||
-            (langCode === 'es-ES' && currentLanguage !== 'es-ES')) {
-          
-          toast({
-            title: `🌐 Idioma detectado: ${data.language}`,
-            description: "Mudando reconhecimento automaticamente",
-          });
-          
-          switchLanguage(langCode);
+      // Melhorado: Sistema de estabilidade para detecção de idioma
+      if (data.confidence > 0.95 && langCode !== currentLanguage && isRecording) {
+        // Incrementa contador para este idioma
+        if (!languageDetectionCountRef.current[langCode]) {
+          languageDetectionCountRef.current[langCode] = 0;
         }
+        languageDetectionCountRef.current[langCode]++;
+        
+        console.log(`🎯 Idioma detectado (${languageDetectionCountRef.current[langCode]}/3): ${data.language} (${data.confidence})`);
+        
+        // Só muda idioma após 3 detecções consecutivas com alta confiança
+        if (languageDetectionCountRef.current[langCode] >= 3) {
+          // Confirmar mudança apenas se há diferença significativa
+          if ((langCode === 'en-US' && currentLanguage === 'pt-BR') ||
+              (langCode === 'pt-BR' && currentLanguage === 'en-US') ||
+              (langCode === 'es-ES' && currentLanguage !== 'es-ES')) {
+            
+            toast({
+              title: `🌐 Idioma confirmado: ${data.language}`,
+              description: "Mudando reconhecimento automaticamente",
+            });
+            
+            // Reset contadores
+            languageDetectionCountRef.current = {};
+            switchLanguage(langCode);
+          }
+        }
+      } else {
+        // Reset contadores se confiança baixa
+        languageDetectionCountRef.current = {};
       }
     },
     onError: (error, text) => {
@@ -245,8 +262,17 @@ export function useSpeechRecognition() {
           if (!cleanPrevTranscript.includes(finalText) && lastWords !== newWords) {
             newTranscript += (newTranscript ? ' ' : '') + finalText;
 
-            // Use AI for language detection only for final results
-            detectLanguage(finalText);
+            // Debouncing: só detecta idioma a cada 3 segundos e com texto significativo
+            const now = Date.now();
+            const textLength = finalText.length;
+            const isDifferentText = finalText !== lastProcessedTextRef.current;
+            
+            if (textLength >= 15 && isDifferentText && (now - lastDetectionTimeRef.current) > 3000) {
+              console.log(`🔍 Analisando idioma para: "${finalText.substring(0, 50)}..."`);
+              detectLanguage(finalText);
+              lastDetectionTimeRef.current = now;
+              lastProcessedTextRef.current = finalText;
+            }
 
             // Enhanced mode: improve text with AI (but don't replace, just analyze)
             if (enhancedMode && finalText.length > 10) {
