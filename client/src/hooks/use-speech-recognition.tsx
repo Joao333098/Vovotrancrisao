@@ -55,8 +55,27 @@ export function useSpeechRecognition() {
         setDetectedLanguages(prev => [...prev, langCode]);
         setLanguageCount(prev => prev + 1);
       }
+
+      // Auto-switch language if detection is confident and different
+      if (data.confidence > 0.8 && langCode !== currentLanguage && isRecording) {
+        console.log(`🎯 Idioma detectado com alta confiança (${data.confidence}): ${data.language}`);
+        
+        // Confirmar mudança apenas se há diferença significativa
+        if ((langCode === 'en-US' && currentLanguage === 'pt-BR') ||
+            (langCode === 'pt-BR' && currentLanguage === 'en-US') ||
+            (langCode === 'es-ES' && currentLanguage !== 'es-ES')) {
+          
+          toast({
+            title: `🌐 Idioma detectado: ${data.language}`,
+            description: "Mudando reconhecimento automaticamente",
+          });
+          
+          switchLanguage(langCode);
+        }
+      }
     },
-    onError: () => {
+    onError: (error, text) => {
+      console.log("❌ Falha na detecção de IA, usando detecção simples");
       // Fallback to simple detection
       detectLanguageFromTextFallback(text);
     }
@@ -102,37 +121,70 @@ export function useSpeechRecognition() {
   });
 
   const detectLanguageFromTextFallback = useCallback((text: string) => {
-    // Simple fallback language detection
-    const portugueseWords = ['que', 'não', 'uma', 'para', 'com', 'está', 'tem', 'mais'];
-    const englishWords = ['the', 'and', 'is', 'to', 'it', 'you', 'that', 'this'];
-    const spanishWords = ['que', 'de', 'el', 'la', 'en', 'y', 'es', 'se'];
+    // Improved fallback language detection with better word lists
+    const portugueseWords = ['que', 'não', 'uma', 'para', 'com', 'está', 'tem', 'mais', 'como', 'ser', 'do', 'da', 'em', 'um', 'por', 'isso', 'muito', 'bem', 'seu', 'sua', 'ele', 'ela', 'nós', 'vocês', 'eles', 'elas', 'onde', 'quando', 'porque', 'então', 'mas', 'também', 'já', 'só', 'ainda', 'até'];
+    const englishWords = ['the', 'and', 'is', 'are', 'to', 'it', 'you', 'that', 'this', 'have', 'has', 'had', 'will', 'would', 'can', 'could', 'should', 'what', 'when', 'where', 'why', 'how', 'who', 'which', 'one', 'two', 'three', 'about', 'from', 'with', 'they', 'them', 'their', 'there', 'here', 'time', 'way', 'only', 'like'];
+    const spanishWords = ['que', 'de', 'el', 'la', 'en', 'y', 'es', 'se', 'un', 'una', 'con', 'por', 'para', 'no', 'lo', 'le', 'del', 'las', 'los', 'su', 'al', 'me', 'te', 'nos', 'les', 'como', 'pero', 'más', 'muy', 'este', 'esta', 'ese', 'esa', 'todo', 'todos', 'hay', 'está', 'son', 'hacer', 'tiempo'];
 
-    const words = text.toLowerCase().split(/\s+/);
+    const words = text.toLowerCase().split(/\s+/).filter(word => word.length > 1);
+    const totalWords = words.length;
+
+    if (totalWords === 0) return;
 
     let ptScore = 0;
     let enScore = 0;
     let esScore = 0;
 
     words.forEach(word => {
-      if (portugueseWords.includes(word)) ptScore++;
-      if (englishWords.includes(word)) enScore++;
-      if (spanishWords.includes(word)) esScore++;
+      // Remove pontuação para melhor comparação
+      const cleanWord = word.replace(/[.,!?;:'"]/g, '');
+      if (portugueseWords.includes(cleanWord)) ptScore++;
+      if (englishWords.includes(cleanWord)) enScore++;
+      if (spanishWords.includes(cleanWord)) esScore++;
     });
 
-    if (ptScore > enScore && ptScore > esScore) {
+    // Calcular percentuais para melhor precisão
+    const ptPercent = ptScore / totalWords;
+    const enPercent = enScore / totalWords;
+    const esPercent = esScore / totalWords;
+
+    // Detectar padrões específicos de cada idioma
+    const hasPortuguesePatterns = /\b(não|está|tem|para|uma|como|muito|então|também|já)\b/i.test(text);
+    const hasEnglishPatterns = /\b(the|and|is|are|have|will|would|what|when|where|about)\b/i.test(text);
+    const hasSpanishPatterns = /\b(que|de|el|la|en|es|se|con|por|para|no|lo|le)\b/i.test(text);
+
+    // Aplicar bônus por padrões específicos
+    if (hasPortuguesePatterns) ptScore += 2;
+    if (hasEnglishPatterns) enScore += 2;
+    if (hasSpanishPatterns) esScore += 2;
+
+    // Determinar idioma com base na maior pontuação e padrões
+    if (ptScore > enScore && ptScore > esScore && ptPercent > 0.1) {
       setDetectedLanguage("Português (BR)");
-      setCurrentLanguage("pt-BR");
-      setConfidence(0.85);
-    } else if (enScore > ptScore && enScore > esScore) {
+      if (currentLanguage !== "pt-BR") {
+        setCurrentLanguage("pt-BR");
+        console.log("🔄 Idioma detectado automaticamente: Português");
+      }
+      setConfidence(Math.min(0.95, 0.7 + ptPercent));
+    } else if (enScore > ptScore && enScore > esScore && enPercent > 0.1) {
       setDetectedLanguage("English (US)");
-      setCurrentLanguage("en-US");
-      setConfidence(0.82);
-    } else if (esScore > ptScore && esScore > enScore) {
+      if (currentLanguage !== "en-US") {
+        setCurrentLanguage("en-US");
+        console.log("🔄 Idioma detectado automaticamente: Inglês");
+      }
+      setConfidence(Math.min(0.95, 0.7 + enPercent));
+    } else if (esScore > ptScore && esScore > enScore && esPercent > 0.1) {
       setDetectedLanguage("Español (ES)");
-      setCurrentLanguage("es-ES");
-      setConfidence(0.79);
+      if (currentLanguage !== "es-ES") {
+        setCurrentLanguage("es-ES");
+        console.log("🔄 Idioma detectado automaticamente: Espanhol");
+      }
+      setConfidence(Math.min(0.95, 0.7 + esPercent));
+    } else {
+      // Se não conseguiu detectar com confiança, manter o idioma atual
+      console.log("🤔 Detecção de idioma inconclusiva, mantendo idioma atual");
     }
-  }, []);
+  }, [currentLanguage]);
 
   const initializeRecognition = useCallback(() => {
     if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
@@ -365,6 +417,7 @@ export function useSpeechRecognition() {
   }, [autoTranslationEnabled, transcript, currentLanguage, translateText]);
 
   const switchLanguage = useCallback((langCode: string) => {
+    console.log(`🌐 Mudando idioma para: ${langCode}`);
     setCurrentLanguage(langCode);
 
     // Update detection based on language
@@ -383,11 +436,20 @@ export function useSpeechRecognition() {
     }
 
     // Restart recognition with new language if recording
-    if (isRecording) {
-      stopRecording();
-      setTimeout(() => startRecording(), 500);
+    if (isRecording && recognitionRef.current) {
+      console.log("🔄 Reiniciando reconhecimento com novo idioma...");
+      
+      // Para o reconhecimento atual
+      recognitionRef.current.stop();
+      
+      // Aguarda um pouco e reinicia com o novo idioma
+      setTimeout(() => {
+        if (isRecording) { // Verifica se ainda está gravando
+          startRecording();
+        }
+      }, 1000);
     }
-  }, [isRecording]);
+  }, [isRecording, startRecording]);
 
   const toggleEnhancedMode = useCallback(() => {
     setEnhancedMode(prev => !prev);
